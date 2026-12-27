@@ -181,7 +181,7 @@ function profileView(){
 
 function customers(){
  header('Customers / Udhaar','home');
- const names=allCustNames().filter(n=>db.bills.some(b=>b.customer===n));
+ const names=[...new Set([...allCustNames(),...db.payments.map(p=>p.customer)])].filter(n=>n&&(db.bills.some(b=>b.customer===n)||db.payments.some(p=>p.customer===n)));
  const due=names.reduce((a,n)=>a+Math.max(0,balance(n)),0);
  $('#app').innerHTML=`
  
@@ -248,8 +248,21 @@ function saveBill(){
  persistBill(bill); curBill=bill; draft=newDraft(); view='share'; render();
 }
 
+function cutPayments(name,amt){
+ let left=amt;
+ db.payments.filter(p=>p.customer===name).sort((a,b)=>a.date.localeCompare(b.date)).forEach(p=>{
+  if(left<=0)return;
+  const use=Math.min(left,p.amount);left-=use;
+  if(use>=p.amount){db.payments=db.payments.filter(x=>x.id!==p.id);remote(()=>ns.doc('payments/'+p.id).delete());}
+  else{const ix=db.payments.findIndex(x=>x.id===p.id);db.payments[ix]={...db.payments[ix],amount:p.amount-use,upd:Date.now()};persistPay(db.payments[ix]);}
+ });
+ localSave();
+}
+
 function delBill(){
  const b=curBill; if(!b)return;
+ const paidNow=(b.mode==='udhaar'&&b.customer)?((udhaarState()[b.no]||{}).paid||0):0;
+ cutPayments(b.customer,paidNow);
  db.bills=db.bills.filter(x=>x.no!==b.no);
  localSave();
  db.deleted=(db.deleted||[]).concat([b.no]);
