@@ -47,7 +47,7 @@ input{font:inherit;height:46px;border:1px solid #CBD5E1;border-radius:8px;paddin
 <script>
 const KEY='dukaan-bill-v1';
 let db={bills:[],payments:[],nextNo:1001,shop:'',lastRem:{},phones:{},profile:{}};
-let ns=null,payErr='',custAll=false,delOk=false,unitIdx=0;
+let ns=null,payErr='',custAll=false,delOk=false,unitIdx=0,pendingPay=null,editPay=null,payMenu=null,lastView=null;
 let view='home',draft=null,curBill=null,curCust=null,histQ='',histFilter='all',histPeriod='all';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -57,12 +57,14 @@ const sameDay=d=>new Date(d).toDateString()===new Date().toDateString();
 const blankItem=()=>({name:'',qty:1,rate:0});
 const newDraft=()=>({customer:'',phone:'',items:[blankItem()],discount:0,mode:'paid',err:''});
 draft=newDraft();
-const calc=(items,disc)=>Math.max(0,items.reduce((a,i)=>a+(+i.qty||0)*(+i.rate||0),0)-(+disc||0));
+const calc=(items,disc)=>Math.max(0,items.reduce((a,i)=>a+(+i.qty||0)*(+i.rate||0),0)-Math.max(0,+disc||0));
 const newId=()=>'p'+Date.now()+Math.random().toString(36).slice(2,8);
 const paidTotal=n=>db.payments.filter(p=>p.customer===n).reduce((a,p)=>a+p.amount,0);
 const balance=n=>db.bills.filter(b=>b.customer===n&&b.mode==='udhaar').reduce((a,b)=>a+b.total,0)-paidTotal(n);
 const balText=n=>{const v=balance(n);return v<0?'Advance '+rs(-v):rs(v);};
 const allCustNames=()=>[...new Set([...db.bills.slice().reverse().map(b=>b.customer),...Object.keys(db.phones||{})].filter(Boolean))];
+function canonName(n){const k=n.trim().replace(/\s+/g,' ').toLowerCase();const f=allCustNames().find(x=>x.trim().replace(/\s+/g,' ').toLowerCase()===k);return f||n.trim().replace(/\s+/g,' ');}
+
 function knownPhone(n){if(!n)return '';if(db.phones&&db.phones[n])return db.phones[n];const b=db.bills.filter(x=>x.customer===n&&x.phone).slice(-1)[0];return b?b.phone:'';}
 
 /* Har udhaar bill ki status: customer ke payments pehle purane bill se katte hain */
@@ -85,7 +87,7 @@ function tagOf(b,S){
 function localSave(){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}}
 function localLoad(){try{const s=localStorage.getItem(KEY);if(s)db=Object.assign(db,JSON.parse(s));}catch(e){}db.payments.forEach(p=>{if(!p.id)p.id=newId();});}
 function remote(fn){if(!ns)return;try{Promise.resolve(fn()).catch(()=>{$('#st').textContent='Cloud par save nahi hua. Internet aur sign in check kijiye.';});}catch(e){}}
-function saveMeta(){localSave();remote(()=>ns.doc('meta/state').set({nextNo:db.nextNo,shop:db.shop,lastRem:db.lastRem,phones:db.phones||{},profile:db.profile||{}}));}
+function saveMeta(){localSave();remote(()=>ns.doc('meta/state').set({nextNo:db.nextNo,shop:db.shop,lastRem:db.lastRem,phones:db.phones||{},profile:db.profile||{},deleted:db.deleted||[]}));}
 function persistBill(b){localSave();remote(()=>ns.doc('bills/'+b.no).set(b));saveMeta();}
 function persistPay(p){localSave();remote(()=>ns.doc('payments/'+p.id).set(p));}
 async function loadCloud(){
@@ -95,19 +97,21 @@ async function loadCloud(){
  const ms=await ns.doc('meta/state').get();
  const m=ms.exists?ms.data():{};
  const bm=new Map(bs.docs.map(d=>[d.data().no,d.data()]));
+ (m.deleted||[]).forEach(n=>{bm.delete(n);remote(()=>ns.doc('bills/'+n).delete());});
  db.bills.forEach(b=>{
-  if(bm.has(b.no)&&bm.get(b.no).date===b.date)return;
-  if(bm.has(b.no)){const mx=Math.max(db.nextNo,m.nextNo||0,...[...bm.keys()],...db.bills.map(x=>x.no));b.no=mx+1;db.nextNo=b.no+1;}
+  const ex=bm.get(b.no);if(ex&&ex.date===b.date&&(ex.upd||0)>=(b.upd||0))return;
+  if(ex&&ex.date!==b.date){const mx=Math.max(db.nextNo,m.nextNo||0,...[...bm.keys()],...db.bills.map(x=>x.no));b.no=mx+1;db.nextNo=b.no+1;}
   bm.set(b.no,b);remote(()=>ns.doc('bills/'+b.no).set(b));
  });
  const pm=new Map(ps.docs.map(d=>[d.data().id,d.data()]));
- db.payments.forEach(p=>{if(!pm.has(p.id)){pm.set(p.id,p);remote(()=>ns.doc('payments/'+p.id).set(p));}});
+ db.payments.forEach(p=>{const ex=pm.get(p.id);if(!ex||(p.upd||0)>(ex.upd||0)){pm.set(p.id,p);remote(()=>ns.doc('payments/'+p.id).set(p));}});
  db.bills=[...bm.values()].sort((a,b)=>a.no-b.no);
  db.payments=[...pm.values()];
  db.shop=m.shop||db.shop||'';
  db.lastRem=Object.assign({},db.lastRem,m.lastRem||{});
  db.phones=Object.assign({},db.phones||{},m.phones||{});
  db.profile=Object.assign({},db.profile||{},m.profile||{});
+ db.deleted=[...new Set([...(db.deleted||[]),...(m.deleted||[])])];
  db.nextNo=Math.max(db.nextNo,m.nextNo||0,...db.bills.map(b=>b.no+1));
  localSave();
  saveMeta();
@@ -141,9 +145,9 @@ function newBill(){
  <div class="card col"><b>Customer (optional)</b>
   <div class="row"><input list="cl" data-k="customer" placeholder="Customer naam" value="${esc(d.customer)}"><datalist id="cl">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="ph" data-k="phone" inputmode="tel" placeholder="Phone" value="${esc(d.phone)}"></div></div>
  <div class="card col"><b>Items / Saamaan</b>
-  ${d.items.map((it,i)=>`<div class="item"><input data-i="${i}" data-f="name" placeholder="Item naam" value="${esc(it.name)}"><input data-i="${i}" data-f="qty" type="number" min="0" value="${it.qty}"><span class="muted" style="font-size:13px;text-align:center">${esc(it.unit||'-')}</span><input data-i="${i}" data-f="rate" type="number" min="0" placeholder="Rate" value="${it.rate}"><button class="del" data-del="${i}" aria-label="Hatao">×</button></div>`).join('')}
+  ${d.items.map((it,i)=>`<div class="item"><input data-i="${i}" data-f="name" placeholder="Item naam" value="${esc(it.name)}"><input data-i="${i}" data-f="qty" type="number" min="0" value="${it.qty}"><button data-selunit="${i}" style="min-height:40px;padding:0 4px;font-size:13px;border-radius:8px;${unitIdx===i?'border-color:#16A34A;background:#DCFCE7;color:#166534;font-weight:700':''}">${esc(it.unit||'Unit')}</button><input data-i="${i}" data-f="rate" type="number" min="0" placeholder="₹ Rate" value="${it.rate||''}"><button class="del" data-del="${i}" aria-label="Hatao">×</button></div>`).join('')}
   <button data-add="1" style="border-style:dashed;color:#2563EB;background:#EFF6FF">+ Item jodein</button></div>
- <div class="card" style="padding:10px"><b style="font-size:14px">Unit chuniye (jis item par cursor ho)</b><div class="chips" style="flex-wrap:wrap;gap:6px;margin-top:6px">${['kg','gram','litre','ml','piece','box','packet','dozen','Ng'].map(u=>`<button data-unit="${u}" style="flex:0 0 auto;min-height:36px;padding:0 12px;font-size:14px;border-radius:999px;${draft.items[unitIdx]&&draft.items[unitIdx].unit===u?'background:#15803D;color:#fff;border-color:#15803D':''}">${u}</button>`).join('')}</div></div>
+ <div class="card" style="padding:10px"><b style="font-size:14px">Unit chuniye (Item ${unitIdx+1} ke liye)</b><div class="chips" style="flex-wrap:wrap;gap:6px;margin-top:6px"><button data-unitall="1" style="flex:0 0 auto;min-height:36px;padding:0 12px;font-size:14px;border-radius:999px;border-style:dashed">Sab items par</button>${['kg','gram','litre','ml','piece','box','packet','dozen','Ng'].map(u=>`<button data-unit="${u}" style="flex:0 0 auto;min-height:36px;padding:0 12px;font-size:14px;border-radius:999px;${draft.items[unitIdx]&&draft.items[unitIdx].unit===u?'background:#15803D;color:#fff;border-color:#15803D':''}">${u}</button>`).join('')}</div></div>
  <div class="card col">
   <div class="row"><span>Discount</span><input data-k="discount" type="number" min="0" placeholder="₹ 0" style="flex:0 0 120px;text-align:right" value="${d.discount||''}"></div>
   <div class="row" style="justify-content:space-between;font-size:20px;font-weight:700"><span>Grand Total</span><span id="gt" style="text-align:right">${rs(calc(d.items,d.discount))}</span></div></div>
@@ -201,15 +205,16 @@ function remCard(n){
 function custView(){
  const n=curCust; header(n,'customers');
  const bal=balance(n), S=udhaarState(), pe=payErr; payErr='';
- const rows=[...db.bills.filter(b=>b.customer===n&&b.mode==='udhaar').map(b=>({t:'Bill #'+b.no,d:b.date,a:b.total,u:true,tag:tagOf(b,S)})),...db.payments.filter(p=>p.customer===n).map(p=>({t:'Payment',d:p.date,a:p.amount,u:false,tag:''}))].sort((x,y)=>y.d.localeCompare(x.d));
+ const rows=[...db.bills.filter(b=>b.customer===n&&b.mode==='udhaar').map(b=>({t:'Bill #'+b.no,d:b.date,a:b.total,u:true,tag:tagOf(b,S)})),...db.payments.filter(p=>p.customer===n).map(p=>({t:'Payment',d:p.date,a:p.amount,u:false,tag:'',id:p.id}))].sort((x,y)=>y.d.localeCompare(x.d));
  $('#app').innerHTML=`
- <div class="card"><div class="muted">${bal<0?'Advance (jama)':'Baaki udhaar'}</div><div class="big" style="color:${bal>0?'#92400E':'#15803D'}">${rs(Math.abs(bal))}</div></div>
+ ${(()=>{const p=db.payments.find(x=>x.id===payMenu);return p?'<div style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10"><div class="card col" style="max-width:340px;width:100%"><b style="font-size:18px">'+rs(p.amount)+' ki payment</b><button class="primary" data-editpay="'+p.id+'">Edit karein</button><button data-delpay="'+p.id+'" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:900">Delete karein</button><button data-paymenuno="1">Band karein</button></div></div>':'';})()}<div class="card"><div class="muted">${bal<0?'Advance (jama)':'Baaki udhaar'}</div><div class="big" style="color:${bal>0?'#92400E':'#15803D'}">${rs(Math.abs(bal))}</div></div>
  <div class="card col"><b>Payment liya</b><div class="row"><input id="payamt" type="number" min="0" placeholder="Rakam daalein"></div>
  ${pe?`<div class="err">${esc(pe)}</div>`:''}
  <button class="primary" data-pay="1">Payment Liya</button></div>
  <div class="card col"><b>Phone number</b><div class="row"><input id="cphone" inputmode="tel" placeholder="Phone" value="${esc(knownPhone(n))}"><button data-savephone="1" style="flex:0 0 110px">Save</button></div></div>
  ${remCard(n)}
- <div class="card list"><b>Lenden</b>${rows.map(r=>`<div><div>${esc(r.t)}<div class="muted">${new Date(r.d).toLocaleDateString('en-IN')}</div></div><div style="text-align:right"><b style="color:${r.u?'#92400E':'#15803D'}">${r.u?'+':'-'} ${rs(r.a)}</b>${r.tag?`<div>${r.tag}</div>`:''}</div></div>`).join('')||'<div class="muted">Koi udhaar ya payment nahi.</div>'}</div>`;
+ ${(()=>{const ep=db.payments.find(x=>x.id===editPay);return ep?'<div class="card col"><b>Payment edit karein</b><input id="epay" type="number" value="'+ep.amount+'"><button class="primary" data-savepay="'+ep.id+'">Save karein</button></div>':'';})()}
+ <div class="card list"><b>Lenden</b>${rows.map(r=>`<div${r.id?` data-paypress="${r.id}" style="user-select:none;-webkit-user-select:none;-webkit-touch-callout:none"`:''}><div>${esc(r.t)}<div class="muted">${new Date(r.d).toLocaleDateString('en-IN')}</div></div><div style="text-align:right"><b style="color:${r.u?'#92400E':'#15803D'}">${r.u?'+':'-'} ${rs(r.a)}</b>${r.tag?`<div>${r.tag}</div>`:''}</div></div>`).join('')||'<div class="muted">Koi udhaar ya payment nahi.</div>'}</div>`;
 }
 
 function history(){
@@ -236,8 +241,8 @@ function histList(){
 function saveBill(){
  const items=draft.items.filter(i=>i.name.trim()&&(+i.rate>0)&&(+i.qty>0)).map(i=>({name:i.name.trim(),unit:(i.unit||'').trim(),qty:+i.qty,rate:+i.rate}));
  if(!items.length){draft.err='Kam se kam ek item ka naam, rate aur qty daalein.';return render();}
- const cust=draft.customer.trim();
- const bill={no:draft.editNo||db.nextNo++,date:draft.editDate||new Date().toISOString(),customer:cust,phone:draft.phone.trim()||knownPhone(cust),items,discount:+draft.discount||0,total:calc(items,draft.discount),mode:draft.mode};
+ let cust=canonName(draft.customer.trim());if(draft.mode==='udhaar'&&!cust){draft.err='Udhaar ke liye customer ka naam chuniye ya likhiye.';return render();}
+ const bill={no:draft.editNo||db.nextNo++,date:draft.editDate||new Date().toISOString(),upd:Date.now(),customer:cust,phone:draft.phone.trim()||knownPhone(cust),items,discount:Math.max(0,+draft.discount||0),total:calc(items,draft.discount),mode:draft.mode};
  db.bills=db.bills.filter(x=>x.no!==bill.no);db.bills.push(bill);
  if(cust&&bill.phone){db.phones=db.phones||{};db.phones[cust]=bill.phone;}
  persistBill(bill); curBill=bill; draft=newDraft(); view='share'; render();
@@ -247,6 +252,7 @@ function delBill(){
  const b=curBill; if(!b)return;
  db.bills=db.bills.filter(x=>x.no!==b.no);
  localSave();
+ db.deleted=(db.deleted||[]).concat([b.no]);
  remote(()=>ns.doc('bills/'+b.no).delete());
  saveMeta();
  curBill=null; delOk=false; view='home'; render();
@@ -358,7 +364,7 @@ function render(){
  else if(view==='cust')custView();
  else if(view==='history')history();
  else if(view==='profile')profileView();
- window.scrollTo(0,0);
+ if(view!==lastView){window.scrollTo(0,0);lastView=view;}
 }
 
 document.addEventListener('input',e=>{
@@ -372,14 +378,19 @@ document.addEventListener('input',e=>{
  const gt=$('#gt'); if(gt)gt.textContent=rs(calc(draft.items,draft.discount));
 });
 
-document.addEventListener('focusin',e=>{if(e.target.dataset&&e.target.dataset.f==='unit')unitIdx=+e.target.dataset.i;});
+document.addEventListener('focusin',e=>{if(e.target.dataset&&e.target.dataset.i!==undefined)unitIdx=+e.target.dataset.i;});
+
+let pressTimer=null;
+document.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-paypress]');if(!el)return;const id=el.dataset.paypress;clearTimeout(pressTimer);pressTimer=setTimeout(()=>{payMenu=id;render();},550);});
+['pointerup','pointercancel','pointermove'].forEach(ev=>document.addEventListener(ev,()=>clearTimeout(pressTimer)));
+document.addEventListener('contextmenu',e=>{if(e.target.closest('[data-paypress]'))e.preventDefault();});
 
 document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.pf)saveMeta();});
 
 document.addEventListener('click',e=>{
- const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more],[data-delbill],[data-delno],[data-photo],[data-edit],[data-psave],[data-remind],[data-unit]');
+ const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more],[data-delbill],[data-delno],[data-photo],[data-edit],[data-psave],[data-remind],[data-unit],[data-delpay],[data-editpay],[data-savepay],[data-paymenuno],[data-selunit],[data-unitall]');
  if(!el)return;
- const d=el.dataset;if(!d.delbill)delOk=false;if(d.remind){return;}if(d.psave){document.querySelectorAll('[data-pf]').forEach(x=>{db.profile=db.profile||{};db.profile[x.dataset.pf]=x.value.trim();});db.shop=db.profile.name||'';saveMeta();$('#psave').style.display='none';$('#pmsg').textContent='Save ho gaya.';return;}
+ const d=el.dataset;if(!d.delbill)delOk=false;if(!d.delpay)pendingPay=null;if(d.remind){return;}if(d.psave){document.querySelectorAll('[data-pf]').forEach(x=>{db.profile=db.profile||{};db.profile[x.dataset.pf]=x.value.trim();});db.shop=db.profile.name||'';saveMeta();$('#psave').style.display='none';$('#pmsg').textContent='Save ho gaya.';return;}
  if(d.savephone){const v=(($('#cphone')||{}).value||'').trim();db.phones=db.phones||{};if(v)db.phones[curCust]=v;saveMeta();}
  if(d.rem){db.lastRem=db.lastRem||{};db.lastRem[curCust]=new Date().toLocaleDateString('en-IN');saveMeta();return;}
  if(d.go){if(d.go==='new')draft=newDraft();view=d.go;}
@@ -395,6 +406,12 @@ document.addEventListener('click',e=>{
  else if(d.delno){delOk=false;}
  else if(d.photo){shareBill(curBill);return;}
  else if(d.edit){startEdit();}
+ else if(d.delpay){const id=d.delpay;db.payments=db.payments.filter(p=>p.id!==id);localSave();remote(()=>ns.doc('payments/'+id).delete());payMenu=null;pendingPay=null;}
+ else if(d.editpay){editPay=d.editpay;payMenu=null;}
+ else if(d.paymenuno){payMenu=null;}
+ else if(d.savepay){const v=+$('#epay').value;const ix=db.payments.findIndex(x=>x.id===d.savepay);if(ix>=0&&v>0){db.payments[ix]={...db.payments[ix],amount:v,upd:Date.now()};persistPay(db.payments[ix]);}editPay=null;}
+ else if(d.selunit!==undefined){unitIdx=+d.selunit;}
+ else if(d.unitall!==undefined){const u=draft.items[unitIdx]&&draft.items[unitIdx].unit;if(u)draft.items.forEach(it=>{it.unit=u;});}
  else if(d.unit!==undefined){const i=draft.items[unitIdx]?unitIdx:0;draft.items[i].unit=d.unit;}
  else if(d.hf){histFilter=d.hf;}
  else if(d.hp){histPeriod=d.hp;}
