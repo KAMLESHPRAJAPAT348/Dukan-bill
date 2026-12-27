@@ -61,7 +61,7 @@ const calc=(items,disc)=>Math.max(0,items.reduce((a,i)=>a+(+i.qty||0)*(+i.rate||
 const newId=()=>'p'+Date.now()+Math.random().toString(36).slice(2,8);
 const paidTotal=n=>db.payments.filter(p=>p.customer===n).reduce((a,p)=>a+p.amount,0);
 const balance=n=>db.bills.filter(b=>b.customer===n&&b.mode==='udhaar').reduce((a,b)=>a+b.total,0)-paidTotal(n);
-const balText=n=>{const v=balance(n);return v<0?'Advance '+rs(-v):rs(v);};
+const balText=n=>rs(Math.max(0,balance(n)));
 const allCustNames=()=>[...new Set([...db.bills.slice().reverse().map(b=>b.customer),...Object.keys(db.phones||{})].filter(Boolean))];
 function canonName(n){const k=n.trim().replace(/\s+/g,' ').toLowerCase();const f=allCustNames().find(x=>x.trim().replace(/\s+/g,' ').toLowerCase()===k);return f||n.trim().replace(/\s+/g,' ');}
 
@@ -124,7 +124,8 @@ function home(){
  const S=udhaarState();
  const t=db.bills.filter(b=>sameDay(b.date));
  const all=t.reduce((a,b)=>a+b.total,0), ud=t.filter(b=>b.mode==='udhaar').reduce((a,b)=>a+b.total,0);
- const back=db.payments.filter(p=>sameDay(p.date)).reduce((a,p)=>a+p.amount,0);
+ const hasU=c=>db.bills.some(b=>b.customer===c&&b.mode==='udhaar');
+ const back=db.payments.filter(p=>sameDay(p.date)&&hasU(p.customer)).reduce((a,p)=>a+p.amount,0);
  const recent=db.bills.slice(-8).reverse();
  $('#app').innerHTML=`
  <div class="card"><div class="muted">Aaj ka total bill</div><div class="big">${rs(all)}</div>
@@ -207,7 +208,7 @@ function custView(){
  const bal=balance(n), S=udhaarState(), pe=payErr; payErr='';
  const rows=[...db.bills.filter(b=>b.customer===n&&b.mode==='udhaar').map(b=>({t:'Bill #'+b.no,d:b.date,a:b.total,u:true,tag:tagOf(b,S)})),...db.payments.filter(p=>p.customer===n).map(p=>({t:'Payment',d:p.date,a:p.amount,u:false,tag:'',id:p.id}))].sort((x,y)=>y.d.localeCompare(x.d));
  $('#app').innerHTML=`
- ${(()=>{const p=db.payments.find(x=>x.id===payMenu);return p?'<div style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10"><div class="card col" style="max-width:340px;width:100%"><b style="font-size:18px">'+rs(p.amount)+' ki payment</b><button class="primary" data-editpay="'+p.id+'">Edit karein</button><button data-delpay="'+p.id+'" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:900">Delete karein</button><button data-paymenuno="1">Band karein</button></div></div>':'';})()}<div class="card"><div class="muted">${bal<0?'Advance (jama)':'Baaki udhaar'}</div><div class="big" style="color:${bal>0?'#92400E':'#15803D'}">${rs(Math.abs(bal))}</div></div>
+ ${(()=>{const p=db.payments.find(x=>x.id===payMenu);return p?'<div style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10"><div class="card col" style="max-width:340px;width:100%"><b style="font-size:18px">'+rs(p.amount)+' ki payment</b><button class="primary" data-editpay="'+p.id+'">Edit karein</button><button data-delpay="'+p.id+'" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:900">Delete karein</button><button data-paymenuno="1">Band karein</button></div></div>':'';})()}<div class="card"><div class="muted">Baaki udhaar</div><div class="big" style="color:${bal>0?'#92400E':'#15803D'}">${rs(Math.max(0,bal))}</div></div>
  <div class="card col"><b>Payment liya</b><div class="row"><input id="payamt" type="number" min="0" placeholder="Rakam daalein"></div>
  ${pe?`<div class="err">${esc(pe)}</div>`:''}
  <button class="primary" data-pay="1">Payment Liya</button></div>
@@ -232,7 +233,7 @@ function histList(){
  const base=db.bills.filter(b=>(histPeriod==='all'||sameDay(b.date))&&(!q||(b.customer||'').toLowerCase().includes(q)||String(b.no).includes(q)));
  const pick=m=>base.filter(b=>m==='all'||b.mode===m);
  const row=(label,m,color)=>{const l=pick(m);return `<div><div><b>${label}</b><div class="muted">${l.length} bills</div></div><b${color?` style="color:${color}"`:''}>${rs(l.reduce((a,b)=>a+b.total,0))}</b></div>`;};
- const wap=db.payments.filter(p=>histPeriod==='all'||sameDay(p.date)).reduce((a,p)=>a+p.amount,0);
+ const wap=db.payments.filter(p=>(histPeriod==='all'||sameDay(p.date))&&db.bills.some(b=>b.customer===p.customer&&b.mode==='udhaar')).reduce((a,p)=>a+p.amount,0);
  const list=pick(histFilter).slice().reverse();
  $('#hl').innerHTML=`<div class="card list"><b>Hisaab (${histPeriod==='today'?'aaj':'poora'})</b>${row('Cash','paid')}${row('UPI','upi')}${row('Udhaar bills','udhaar','#92400E')}<div><div><b>Udhaar wapas mila</b></div><b style="color:#15803D">${rs(wap)}</b></div>${row('Total bills','all')}</div>
  <div class="card list">${list.length?list.map(b=>`<div data-bill="${b.no}" style="cursor:pointer"><div><b>${esc(b.customer||'Walk-in')}</b><div class="muted">#${b.no} · ${new Date(b.date).toLocaleDateString('en-IN')} ${fmtT(b.date)}</div></div><div style="text-align:right"><b>${rs(b.total)}</b><div>${tagOf(b,S)}</div></div></div>`).join(''):'<div class="muted">Koi bill nahi mila.</div>'}</div>`;
@@ -428,7 +429,7 @@ document.addEventListener('click',e=>{
  else if(d.unit!==undefined){const i=draft.items[unitIdx]?unitIdx:0;draft.items[i].unit=d.unit;}
  else if(d.hf){histFilter=d.hf;}
  else if(d.hp){histPeriod=d.hp;}
- else if(d.pay){const v=+$('#payamt').value;if(v>0){const p={id:newId(),customer:curCust,amount:v,date:new Date().toISOString()};db.payments.push(p);persistPay(p);}else{payErr='Rakam daalein (₹ mein).';}}
+ else if(d.pay){const v=+$('#payamt').value;const bal0=balance(curCust);if(!(v>0)){payErr='Rakam daalein (₹ mein).';}else if(bal0<=0){payErr='Is customer ka koi udhaar baaki nahi hai.';}else if(v>bal0){payErr='Baaki udhaar '+rs(bal0)+' hai. Itna hi paisa le sakte hain.';}else{const p={id:newId(),customer:curCust,amount:v,date:new Date().toISOString()};db.payments.push(p);persistPay(p);}}
  render();
 });
 
