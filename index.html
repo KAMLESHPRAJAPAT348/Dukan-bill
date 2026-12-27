@@ -47,7 +47,7 @@ input{font:inherit;height:46px;border:1px solid #CBD5E1;border-radius:8px;paddin
 <script>
 const KEY='dukaan-bill-v1';
 let db={bills:[],payments:[],nextNo:1001,shop:'',lastRem:{},phones:{},profile:{}};
-let ns=null,payErr='',custAll=false,delOk=false;
+let ns=null,payErr='',custAll=false,delOk=false,unitIdx=0;
 let view='home',draft=null,curBill=null,curCust=null,histQ='',histFilter='all',histPeriod='all';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -140,9 +140,10 @@ function newBill(){
   <div class="chips" style="flex-wrap:wrap;gap:8px">${names.slice(0,custAll?100000:12).map(n=>`<button class="chip ${d.customer===n?'on':''}" data-pick="${esc(n)}" style="flex:0 0 auto;padding:0 14px">${esc(n)}</button>`).join('')}<button class="chip ${!d.customer?'on':''}" data-pick="" style="flex:0 0 auto;padding:0 14px">Walk-in</button></div></div>
  <div class="card col"><b>Customer (optional)</b>
   <div class="row"><input list="cl" data-k="customer" placeholder="Customer naam" value="${esc(d.customer)}"><datalist id="cl">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="ph" data-k="phone" inputmode="tel" placeholder="Phone" value="${esc(d.phone)}"></div></div>
- <div class="card col"><b>Items / Saamaan</b><datalist id="units"><option value="kg"><option value="gram"><option value="litre"><option value="ml"><option value="piece"><option value="box"><option value="packet"><option value="dozen"></datalist>
-  ${d.items.map((it,i)=>`<div class="item"><input data-i="${i}" data-f="name" placeholder="Item naam" value="${esc(it.name)}"><input data-i="${i}" data-f="qty" type="number" min="0" value="${it.qty}"><input data-i="${i}" data-f="unit" list="units" placeholder="Unit" value="${esc(it.unit||'')}"><input data-i="${i}" data-f="rate" type="number" min="0" placeholder="Rate" value="${it.rate}"><button class="del" data-del="${i}" aria-label="Hatao">×</button></div>`).join('')}
+ <div class="card col"><b>Items / Saamaan</b>
+  ${d.items.map((it,i)=>`<div class="item"><input data-i="${i}" data-f="name" placeholder="Item naam" value="${esc(it.name)}"><input data-i="${i}" data-f="qty" type="number" min="0" value="${it.qty}"><span class="muted" style="font-size:13px;text-align:center">${esc(it.unit||'-')}</span><input data-i="${i}" data-f="rate" type="number" min="0" placeholder="Rate" value="${it.rate}"><button class="del" data-del="${i}" aria-label="Hatao">×</button></div>`).join('')}
   <button data-add="1" style="border-style:dashed;color:#2563EB;background:#EFF6FF">+ Item jodein</button></div>
+ <div class="card" style="padding:10px"><b style="font-size:14px">Unit chuniye (jis item par cursor ho)</b><div class="chips" style="flex-wrap:wrap;gap:6px;margin-top:6px">${['kg','gram','litre','ml','piece','box','packet','dozen','Ng'].map(u=>`<button data-unit="${u}" style="flex:0 0 auto;min-height:36px;padding:0 12px;font-size:14px;border-radius:999px;${draft.items[unitIdx]&&draft.items[unitIdx].unit===u?'background:#15803D;color:#fff;border-color:#15803D':''}">${u}</button>`).join('')}</div></div>
  <div class="card col">
   <div class="row"><span>Discount</span><input data-k="discount" type="number" min="0" placeholder="₹ 0" style="flex:0 0 120px;text-align:right" value="${d.discount||''}"></div>
   <div class="row" style="justify-content:space-between;font-size:20px;font-weight:700"><span>Grand Total</span><span id="gt" style="text-align:right">${rs(calc(d.items,d.discount))}</span></div></div>
@@ -371,10 +372,12 @@ document.addEventListener('input',e=>{
  const gt=$('#gt'); if(gt)gt.textContent=rs(calc(draft.items,draft.discount));
 });
 
+document.addEventListener('focusin',e=>{if(e.target.dataset&&e.target.dataset.f==='unit')unitIdx=+e.target.dataset.i;});
+
 document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.pf)saveMeta();});
 
 document.addEventListener('click',e=>{
- const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more],[data-delbill],[data-delno],[data-photo],[data-edit],[data-psave],[data-remind]');
+ const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more],[data-delbill],[data-delno],[data-photo],[data-edit],[data-psave],[data-remind],[data-unit]');
  if(!el)return;
  const d=el.dataset;if(!d.delbill)delOk=false;if(d.remind){return;}if(d.psave){document.querySelectorAll('[data-pf]').forEach(x=>{db.profile=db.profile||{};db.profile[x.dataset.pf]=x.value.trim();});db.shop=db.profile.name||'';saveMeta();$('#psave').style.display='none';$('#pmsg').textContent='Save ho gaya.';return;}
  if(d.savephone){const v=(($('#cphone')||{}).value||'').trim();db.phones=db.phones||{};if(v)db.phones[curCust]=v;saveMeta();}
@@ -392,6 +395,7 @@ document.addEventListener('click',e=>{
  else if(d.delno){delOk=false;}
  else if(d.photo){shareBill(curBill);return;}
  else if(d.edit){startEdit();}
+ else if(d.unit!==undefined){const i=draft.items[unitIdx]?unitIdx:0;draft.items[i].unit=d.unit;}
  else if(d.hf){histFilter=d.hf;}
  else if(d.hp){histPeriod=d.hp;}
  else if(d.pay){const v=+$('#payamt').value;if(v>0){const p={id:newId(),customer:curCust,amount:v,date:new Date().toISOString()};db.payments.push(p);persistPay(p);}else{payErr='Rakam daalein (₹ mein).';}}
