@@ -129,7 +129,7 @@ function home(){
  <button data-go="customers">Customers / Udhaar</button>
  <button data-go="history">Bills &amp; History</button>
  
- <div class="card"><b>Recent Bills</b><div class="list" style="margin-top:6px">${recent.length?recent.map(b=>`<div data-bill="${b.no}" style="cursor:pointer"><div><b>${esc(b.customer||'Walk-in')}</b><div class="muted">#${b.no} · ${fmtT(b.date)}</div></div><div style="text-align:right"><b>${rs(b.total)}</b><div>${tagOf(b,S)}</div></div></div>`).join(''):'<div class="muted">Abhi koi bill nahi.</div>'}</div></div>`;
+ <div class="card"><b>Recent Bills</b><div class="list" style="margin-top:6px">${recent.length?recent.map(b=>`<div data-bill="${b.no}" style="cursor:pointer"><div><b>${esc(b.customer||'Walk-in')}</b><div class="muted">#${b.no} · ${fmtT(b.date)}</div></div><div style="text-align:right"><b>${rs(b.total)}</b><div>${tagOf(b,S)}</div>${b.mode==='udhaar'&&remLink(b.customer)?`<a data-remind="1" href="${remLink(b.customer)}" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;padding:4px 12px;border:2px solid #16A34A;border-radius:999px;background:#FFFFFF;color:#16A34A;font-weight:700;font-size:13px;text-decoration:none">Reminder</a>`:''}</div></div>`).join(''):'<div class="muted">Abhi koi bill nahi.</div>'}</div></div>`;
 }
 
 function newBill(){
@@ -157,11 +157,11 @@ function share(){
  const lines=b.items.map(i=>`${i.name} x${i.qty} = ${rs(i.qty*i.rate)}`).join('\n');
  const sp=db.profile||{};const text=`${sp.name||'Dukaan Bill'}${sp.phone?' ('+sp.phone+')':''}${sp.address?'\n'+sp.address:''}${sp.gstin?'\nGSTIN: '+sp.gstin:''}\n\nBill #${b.no}\n${lines}${b.discount?`\nDiscount: ${rs(b.discount)}`:''}\nTotal: ${rs(b.total)}\n${b.mode==='udhaar'?'Udhaar baaki hai':'Payment mil gaya'}${b.mode==='udhaar'&&sp.upi?'\nUPI: '+sp.upi:''}\nDhanyavaad!`;
  let ph=(b.phone||'').replace(/\D/g,''); if(ph.length===10)ph='91'+ph;
- const url='https://wa.me/'+ph+'?text='+encodeURIComponent(text);
+ const url=waLink(b);
  $('#app').innerHTML=`
  <div class="card col"><div style="font-weight:700">${esc(b.customer||'Walk-in')}</div><div class="muted">#${b.no} · ${new Date(b.date).toLocaleString('en-IN')}</div>
  <div class="big">${rs(b.total)}</div><div>${tagOf(b,udhaarState())}</div></div>
- <div class="row"><button data-photo="1" style="background:#16A34A;color:#fff;border-color:#16A34A;font-weight:900">PAKKA BILL</button><a class="btn" href="${url}" target="_blank" rel="noopener" style="background:#16A34A;color:#fff;border-color:#16A34A;font-weight:900">TEXT BHEJO</a></div>
+ <div class="col"><b style="font-size:14px">Bill note (bill ke neeche likha jayega)</b><input id="bnote" value="Visit again"></div><div class="row"><button data-photo="1" style="background:#16A34A;color:#fff;border-color:#16A34A;font-weight:900">PAKKA BILL</button><a id="direct" class="btn" href="${url}" target="_blank" rel="noopener" style="background:#16A34A;color:#fff;border-color:#16A34A;font-weight:900">TEXT BHEJO</a></div>
  <button data-edit="1" style="border-color:#2563EB;color:#2563EB;font-weight:900">Edit karein</button>
  <button class="primary" data-go="new">Naya Bill banayein</button>
  <button data-delbill="1" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:900">DELETE</button>${delOk?`<div style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10"><div class="card col" style="max-width:360px;width:100%"><b style="font-size:18px">Bill delete karein?</b><div class="muted">Bill #${b.no} hamesha ke liye delete ho jayega.</div><button data-delno="1">Nahi</button><button data-delbill="1" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:700">Haan, delete karein</button></div></div>`:''}`;
@@ -252,6 +252,44 @@ function delBill(){
 }
 
 function billCanvas(b){
+ const p=db.profile||{}, st=(udhaarState()[b.no])||{paid:0,due:b.total};
+ const W=720, H=560+b.items.length*48;
+ const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+ const c=cv.getContext('2d');
+ const fit=(t,max)=>{let s=String(t);while(c.measureText(s).width>max&&s.length>4)s=s.slice(0,-1);return s;};
+ c.fillStyle='#FFFFFF';c.fillRect(0,0,W,H);
+ c.fillStyle='#0F172A';c.textAlign='center';c.font='bold 40px Arial,sans-serif';c.fillText(p.name||'Dukaan',W/2,56);
+ c.font='22px Arial,sans-serif';let y=94;
+ [p.address,p.phone?'Phone: '+p.phone:'',p.gstin?'GSTIN: '+p.gstin:''].filter(Boolean).forEach(t=>{c.fillText(t,W/2,y);y+=30;});
+ y+=8;c.fillStyle='#2563EB';c.fillRect(30,y,W-60,3);y+=40;
+ c.fillStyle='#0F172A';c.textAlign='left';c.font='bold 26px Arial,sans-serif';c.fillText('Bill #'+b.no,30,y);
+ c.font='20px Arial,sans-serif';c.textAlign='right';c.fillText(new Date(b.date).toLocaleString('en-IN'),W-30,y);y+=36;
+ c.textAlign='left';c.fillText('Customer: '+(b.customer||'Walk-in')+(b.phone?' ('+b.phone+')':''),30,y);y+=44;
+ c.font='bold 18px Arial,sans-serif';c.textAlign='left';c.fillText('Item',30,y);c.textAlign='right';c.fillText('Qty',380,y);c.fillText('Rate',500,y);c.fillText('Amount',W-30,y);y+=12;
+ c.fillStyle='#CBD5E1';c.fillRect(30,y,W-60,2);y+=32;
+ c.fillStyle='#0F172A';c.font='18px Arial,sans-serif';
+ b.items.forEach(i=>{
+  c.textAlign='left';c.fillText(fit(i.name,230),30,y);
+  c.textAlign='right';c.fillText(i.qty+' '+(i.unit||''),380,y);c.fillText(rs(i.rate),500,y);c.fillText(rs(i.qty*i.rate),W-30,y);
+  y+=48;
+ });
+ c.fillStyle='#CBD5E1';c.fillRect(30,y-24,W-60,2);c.fillStyle='#0F172A';c.textAlign='right';
+ if(b.discount){c.font='20px Arial,sans-serif';c.fillText('Discount: '+rs(b.discount),W-30,y+10);y+=36;}
+ c.font='bold 28px Arial,sans-serif';c.fillText('Total: '+rs(b.total),W-30,y+20);y+=60;
+ c.textAlign='left';c.font='bold 20px Arial,sans-serif';
+ const tag=b.mode!=='udhaar'?'PAID ('+(b.mode==='upi'?'UPI':'Cash')+')':(st.due<=0?'UDHAAR CHUKTA':(st.paid>0?'BAAKI '+rs(st.due):'UDHAAR'));
+ c.fillText(tag,30,y);
+ if(b.mode==='udhaar'&&p.upi){c.font='18px Arial,sans-serif';c.fillText('UPI: '+p.upi,30,y+28);}
+ const nt=noteText();
+ if(nt){c.font='italic 24px Arial,sans-serif';c.textAlign='center';c.fillText(nt,W/2,H-34);}
+ return cv;
+}
+
+function noteText(){return (((document.querySelector('#bnote'))||{}).value||'').trim();}
+
+function waLink(b){let ph=(b.phone||'').replace(/\D/g,'');if(ph.length===10)ph='91'+ph;const nt=noteText();return 'https://wa.me/'+ph+'?text='+encodeURIComponent(billText(b)+(nt?'\n'+nt:''));}
+
+function billCanvasOld(b){
  const p=db.profile||{}, S=udhaarState(), st=S[b.no]||{paid:0,due:b.total};
  const W=640, H=520+b.items.length*46;
  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
@@ -290,7 +328,7 @@ function shareBill(b){
   try{
    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Bill #'+b.no});return;}
   }catch(e){return;}
-  window.open('https://wa.me/?text='+encodeURIComponent(billText(b)),'_blank');
+  window.open(waLink(b),'_blank');
   $('#st').textContent='Photo share nahi hua, isliye WhatsApp mein bill ka text khul gaya hai. Photo ke liye phone ka share menu use kijiye.';
  },'image/png');
 }
@@ -299,6 +337,16 @@ function startEdit(){
  const b=curBill; if(!b)return;
  draft={customer:b.customer||'',phone:b.phone||'',items:b.items.map(i=>({...i})),discount:b.discount||0,mode:b.mode,err:'',editNo:b.no,editDate:b.date};
  view='new';
+}
+
+function remLink(n){
+ const bal=balance(n);
+ if(bal<=0)return '';
+ let ph=knownPhone(n).replace(/\D/g,'');
+ if(ph.length===10)ph='91'+ph;
+ if(!ph)return '';
+ const msg='Namaste '+n+' ji, aapka '+rs(bal)+' udhaar baaki hai. Kripya jaldi bhugtan kar dijiye. Dhanyavaad.'+(db.shop?'\n('+db.shop+')':'')+(db.profile&&db.profile.upi?'\nUPI: '+db.profile.upi:'');
+ return 'https://wa.me/'+ph+'?text='+encodeURIComponent(msg);
 }
 
 function render(){
@@ -315,7 +363,7 @@ function render(){
 document.addEventListener('input',e=>{
  const t=e.target;
  if(t.dataset.pf){const sb=$('#psave');if(sb)sb.style.display='flex';return;}
- if(view==='history'&&t.id==='hq'){histQ=t.value;return histList();}
+ if(t.id==='bnote'&&curBill){const dl=$('#direct');if(dl)dl.href=waLink(curBill);return;} if(view==='history'&&t.id==='hq'){histQ=t.value;return histList();}
  if(view!=='new')return;
  draft.err='';
  if(t.dataset.i!==undefined){draft.items[+t.dataset.i][t.dataset.f]=t.type==='number'?+t.value:t.value;}
@@ -326,9 +374,9 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.pf)saveMeta();});
 
 document.addEventListener('click',e=>{
- const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more],[data-delbill],[data-delno],[data-photo],[data-edit],[data-psave]');
+ const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more],[data-delbill],[data-delno],[data-photo],[data-edit],[data-psave],[data-remind]');
  if(!el)return;
- const d=el.dataset;if(!d.delbill)delOk=false;if(d.psave){document.querySelectorAll('[data-pf]').forEach(x=>{db.profile=db.profile||{};db.profile[x.dataset.pf]=x.value.trim();});db.shop=db.profile.name||'';saveMeta();$('#psave').style.display='none';$('#pmsg').textContent='Save ho gaya.';return;}
+ const d=el.dataset;if(!d.delbill)delOk=false;if(d.remind){return;}if(d.psave){document.querySelectorAll('[data-pf]').forEach(x=>{db.profile=db.profile||{};db.profile[x.dataset.pf]=x.value.trim();});db.shop=db.profile.name||'';saveMeta();$('#psave').style.display='none';$('#pmsg').textContent='Save ho gaya.';return;}
  if(d.savephone){const v=(($('#cphone')||{}).value||'').trim();db.phones=db.phones||{};if(v)db.phones[curCust]=v;saveMeta();}
  if(d.rem){db.lastRem=db.lastRem||{};db.lastRem[curCust]=new Date().toLocaleDateString('en-IN');saveMeta();return;}
  if(d.go){if(d.go==='new')draft=newDraft();view=d.go;}
