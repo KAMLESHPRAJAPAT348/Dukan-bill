@@ -32,7 +32,7 @@ input{font:inherit;height:46px;border:1px solid #CBD5E1;border-radius:8px;paddin
 .tag.u{background:#FEF3C7;color:#92400E}
 .list>div{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #E2E8F0;gap:12px}
 .list>div:last-child{border-bottom:none}
-.item{display:grid;grid-template-columns:2fr 0.8fr 1fr 32px;gap:6px;align-items:center}
+.item{display:grid;grid-template-columns:2fr 0.7fr 0.9fr 0.9fr 28px;gap:5px;align-items:center}
 .item input{height:42px;padding:0 8px}
 .del{min-height:40px;width:32px;padding:0;border:none;background:none;color:#DC2626;font-size:20px}
 .err{color:#DC2626;font-size:14px}
@@ -133,15 +133,15 @@ function home(){
 }
 
 function newBill(){
- header('Naya Bill','home');
+ header(draft.editNo?'Bill #'+draft.editNo+' edit karein':'Naya Bill','home');
  const d=draft, names=allCustNames();
  $('#app').innerHTML=`
  <div class="card col"><div class="row" style="justify-content:space-between"><b>Customer chuniye (ya naam likhein)</b>${!custAll&&names.length>12?'<button data-more="1" aria-label="Sab customers" style="flex:0 0 auto;min-height:36px;width:44px;padding:0;border:none;background:none;font-size:28px;font-weight:900;line-height:1">⋯</button>':''}</div>
   <div class="chips" style="flex-wrap:wrap;gap:8px">${names.slice(0,custAll?100000:12).map(n=>`<button class="chip ${d.customer===n?'on':''}" data-pick="${esc(n)}" style="flex:0 0 auto;padding:0 14px">${esc(n)}</button>`).join('')}<button class="chip ${!d.customer?'on':''}" data-pick="" style="flex:0 0 auto;padding:0 14px">Walk-in</button></div></div>
  <div class="card col"><b>Customer (optional)</b>
   <div class="row"><input list="cl" data-k="customer" placeholder="Customer naam" value="${esc(d.customer)}"><datalist id="cl">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="ph" data-k="phone" inputmode="tel" placeholder="Phone" value="${esc(d.phone)}"></div></div>
- <div class="card col"><b>Items / Saamaan</b>
-  ${d.items.map((it,i)=>`<div class="item"><input data-i="${i}" data-f="name" placeholder="Item naam" value="${esc(it.name)}"><input data-i="${i}" data-f="qty" type="number" min="0" value="${it.qty}"><input data-i="${i}" data-f="rate" type="number" min="0" placeholder="Rate" value="${it.rate}"><button class="del" data-del="${i}" aria-label="Hatao">×</button></div>`).join('')}
+ <div class="card col"><b>Items / Saamaan</b><datalist id="units"><option value="kg"><option value="gram"><option value="litre"><option value="ml"><option value="piece"><option value="box"><option value="packet"><option value="dozen"></datalist>
+  ${d.items.map((it,i)=>`<div class="item"><input data-i="${i}" data-f="name" placeholder="Item naam" value="${esc(it.name)}"><input data-i="${i}" data-f="qty" type="number" min="0" value="${it.qty}"><input data-i="${i}" data-f="unit" list="units" placeholder="Unit" value="${esc(it.unit||'')}"><input data-i="${i}" data-f="rate" type="number" min="0" placeholder="Rate" value="${it.rate}"><button class="del" data-del="${i}" aria-label="Hatao">×</button></div>`).join('')}
   <button data-add="1" style="border-style:dashed;color:#2563EB;background:#EFF6FF">+ Item jodein</button></div>
  <div class="card col">
   <div class="row"><span>Discount</span><input data-k="discount" type="number" min="0" placeholder="₹ 0" style="flex:0 0 120px;text-align:right" value="${d.discount||''}"></div>
@@ -159,9 +159,10 @@ function share(){
  let ph=(b.phone||'').replace(/\D/g,''); if(ph.length===10)ph='91'+ph;
  const url='https://wa.me/'+ph+'?text='+encodeURIComponent(text);
  $('#app').innerHTML=`
- <div class="card col"><div style="font-weight:700">${esc(b.customer||'Walk-in')}</div><div class="muted">#${b.no} · Items: ${b.items.length}</div>
+ <div class="card col"><div style="font-weight:700">${esc(b.customer||'Walk-in')}</div><div class="muted">#${b.no} · ${new Date(b.date).toLocaleString('en-IN')}</div>
  <div class="big">${rs(b.total)}</div><div>${tagOf(b,udhaarState())}</div></div>
- <a class="btn wa" href="${url}" target="_blank" rel="noopener">WhatsApp par bhejo</a>
+ <button class="wa" data-photo="1" style="background:#16A34A;color:#fff;border-color:#16A34A;font-weight:900">WhatsApp par photo bhejo</button>
+ <button data-edit="1" style="border-color:#2563EB;color:#2563EB;font-weight:900">Edit karein</button>
  <button class="primary" data-go="new">Naya Bill banayein</button>
  <button data-delbill="1" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:900">DELETE</button>${delOk?`<div style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10"><div class="card col" style="max-width:360px;width:100%"><b style="font-size:18px">Bill delete karein?</b><div class="muted">Bill #${b.no} hamesha ke liye delete ho jayega.</div><button data-delno="1">Nahi</button><button data-delbill="1" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:700">Haan, delete karein</button></div></div>`:''}`;
 }
@@ -170,7 +171,7 @@ function profileView(){
  header('Dukaan ki jaankari','home');
  const p=db.profile||{};
  const f=(k,l,ph)=>`<div class="col"><b style="font-size:14px">${l}</b><input data-pf="${k}" placeholder="${ph}" value="${esc(p[k]||'')}"></div>`;
- $('#app').innerHTML=`<div class="card col">${f('name','Dukaan ka naam','Jaise: Sharma Kirana Store')}${f('owner','Malik ka naam','Aapka naam')}${f('phone','Dukaan ka phone','10 ank ka number')}${f('address','Pata','Dukaan ka address')}${f('gstin','GSTIN (agar hai)','Khaali chhod sakte hain')}${f('upi','UPI ID (payment ke liye)','jaise naam@upi')}</div><div class="muted">Ye jaankari bill ke WhatsApp message aur reminder mein jayegi. Har badlav apne aap save ho jaata hai.</div>`;
+ $('#app').innerHTML=`<div class="card col">${f('name','Dukaan ka naam','Jaise: Sharma Kirana Store')}${f('owner','Malik ka naam','Aapka naam')}${f('phone','Dukaan ka phone','10 ank ka number')}${f('address','Pata','Dukaan ka address')}${f('gstin','GSTIN (agar hai)','Khaali chhod sakte hain')}${f('upi','UPI ID (payment ke liye)','jaise naam@upi')}<button id="psave" class="primary" data-psave="1" style="display:none;margin-top:8px">Save karein</button><div id="pmsg" class="muted" style="color:#166534"></div></div><div class="muted">Ye jaankari bill aur reminder mein jayegi.</div>`;
 }
 
 function customers(){
@@ -232,11 +233,11 @@ function histList(){
 }
 
 function saveBill(){
- const items=draft.items.filter(i=>i.name.trim()&&(+i.rate>0)&&(+i.qty>0)).map(i=>({name:i.name.trim(),qty:+i.qty,rate:+i.rate}));
+ const items=draft.items.filter(i=>i.name.trim()&&(+i.rate>0)&&(+i.qty>0)).map(i=>({name:i.name.trim(),unit:(i.unit||'').trim(),qty:+i.qty,rate:+i.rate}));
  if(!items.length){draft.err='Kam se kam ek item ka naam, rate aur qty daalein.';return render();}
  const cust=draft.customer.trim();
- const bill={no:db.nextNo++,date:new Date().toISOString(),customer:cust,phone:draft.phone.trim()||knownPhone(cust),items,discount:+draft.discount||0,total:calc(items,draft.discount),mode:draft.mode};
- db.bills.push(bill);
+ const bill={no:draft.editNo||db.nextNo++,date:draft.editDate||new Date().toISOString(),customer:cust,phone:draft.phone.trim()||knownPhone(cust),items,discount:+draft.discount||0,total:calc(items,draft.discount),mode:draft.mode};
+ db.bills=db.bills.filter(x=>x.no!==bill.no);db.bills.push(bill);
  if(cust&&bill.phone){db.phones=db.phones||{};db.phones[cust]=bill.phone;}
  persistBill(bill); curBill=bill; draft=newDraft(); view='share'; render();
 }
@@ -248,6 +249,51 @@ function delBill(){
  remote(()=>ns.doc('bills/'+b.no).delete());
  saveMeta();
  curBill=null; delOk=false; view='home'; render();
+}
+
+function billCanvas(b){
+ const p=db.profile||{}, S=udhaarState(), st=S[b.no]||{paid:0,due:b.total};
+ const W=640, H=520+b.items.length*46;
+ const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+ const c=cv.getContext('2d');
+ c.fillStyle='#FFFFFF';c.fillRect(0,0,W,H);
+ c.fillStyle='#0F172A';c.textAlign='center';c.font='bold 34px sans-serif';c.fillText(p.name||'Dukaan',W/2,50);
+ c.font='20px sans-serif';let y=84;
+ [p.address,p.phone?'Phone: '+p.phone:'',p.gstin?'GSTIN: '+p.gstin:''].filter(Boolean).forEach(t=>{c.fillText(t,W/2,y);y+=28;});
+ y+=12;c.fillStyle='#2563EB';c.fillRect(30,y,W-60,3);y+=36;
+ c.fillStyle='#0F172A';c.textAlign='left';c.font='bold 24px sans-serif';c.fillText('Bill #'+b.no,30,y);
+ c.font='20px sans-serif';c.textAlign='right';c.fillText(new Date(b.date).toLocaleString('en-IN'),W-30,y);y+=34;
+ c.textAlign='left';c.fillText('Customer: '+(b.customer||'Walk-in')+(b.phone?' ('+b.phone+')':''),30,y);y+=40;
+ c.font='bold 18px sans-serif';c.fillText('Item',30,y);c.fillText('Qty',330,y);c.fillText('Rate',430,y);c.textAlign='right';c.fillText('Amount',W-30,y);c.textAlign='left';y+=12;
+ c.fillStyle='#CBD5E1';c.fillRect(30,y,W-60,2);y+=30;
+ c.fillStyle='#0F172A';c.font='20px sans-serif';
+ b.items.forEach(i=>{c.fillText(i.name,30,y);c.fillText(i.qty+' '+(i.unit||''),330,y);c.fillText(rs(i.rate),430,y);c.textAlign='right';c.fillText(rs(i.qty*i.rate),W-30,y);c.textAlign='left';y+=46;});
+ c.fillStyle='#CBD5E1';c.fillRect(30,y-22,W-60,2);c.fillStyle='#0F172A';c.textAlign='right';
+ if(b.discount){c.font='20px sans-serif';c.fillText('Discount: '+rs(b.discount),W-30,y+8);y+=34;}
+ c.font='bold 26px sans-serif';c.fillText('Total: '+rs(b.total),W-30,y+18);y+=56;
+ c.textAlign='left';c.font='bold 20px sans-serif';
+ const tag=b.mode!=='udhaar'?'PAID ('+(b.mode==='upi'?'UPI':'Cash')+')':(st.due<=0?'UDHAAR CHUKTA':(st.paid>0?'BAAKI '+rs(st.due):'UDHAAR'));
+ c.fillText(tag,30,y);
+ if(b.mode==='udhaar'&&p.upi){c.font='18px sans-serif';c.fillText('UPI: '+p.upi,30,y+28);}
+ return cv;
+}
+
+function shareBill(b){
+ if(!b)return;
+ billCanvas(b).toBlob(async blob=>{
+  const file=new File([blob],'bill-'+b.no+'.png',{type:'image/png'});
+  try{
+   if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:'Bill #'+b.no});return;}
+  }catch(e){return;}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;document.body.appendChild(a);a.click();a.remove();
+  $('#st').textContent='Bill ki photo download ho gayi. WhatsApp mein is photo ko attach kijiye.';
+ },'image/png');
+}
+
+function startEdit(){
+ const b=curBill; if(!b)return;
+ draft={customer:b.customer||'',phone:b.phone||'',items:b.items.map(i=>({...i})),discount:b.discount||0,mode:b.mode,err:'',editNo:b.no,editDate:b.date};
+ view='new';
 }
 
 function render(){
@@ -263,7 +309,7 @@ function render(){
 
 document.addEventListener('input',e=>{
  const t=e.target;
- if(t.dataset.pf){db.profile=db.profile||{};db.profile[t.dataset.pf]=t.value;if(t.dataset.pf==='name')db.shop=t.value;localSave();return;}
+ if(t.dataset.pf){const sb=$('#psave');if(sb)sb.style.display='flex';return;}
  if(view==='history'&&t.id==='hq'){histQ=t.value;return histList();}
  if(view!=='new')return;
  draft.err='';
@@ -275,9 +321,9 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.pf)saveMeta();});
 
 document.addEventListener('click',e=>{
- const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more],[data-delbill],[data-delno]');
+ const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more],[data-delbill],[data-delno],[data-photo],[data-edit],[data-psave]');
  if(!el)return;
- const d=el.dataset;if(!d.delbill)delOk=false;
+ const d=el.dataset;if(!d.delbill)delOk=false;if(d.psave){document.querySelectorAll('[data-pf]').forEach(x=>{db.profile=db.profile||{};db.profile[x.dataset.pf]=x.value.trim();});db.shop=db.profile.name||'';saveMeta();$('#psave').style.display='none';$('#pmsg').textContent='Save ho gaya.';return;}
  if(d.savephone){const v=(($('#cphone')||{}).value||'').trim();db.phones=db.phones||{};if(v)db.phones[curCust]=v;saveMeta();}
  if(d.rem){db.lastRem=db.lastRem||{};db.lastRem[curCust]=new Date().toLocaleDateString('en-IN');saveMeta();return;}
  if(d.go){if(d.go==='new')draft=newDraft();view=d.go;}
@@ -291,6 +337,8 @@ document.addEventListener('click',e=>{
  else if(d.pick!==undefined){draft.customer=d.pick;draft.phone=knownPhone(d.pick)||'';}
  else if(d.delbill){if(!delOk){delOk=true;}else{return delBill();}}
  else if(d.delno){delOk=false;}
+ else if(d.photo){shareBill(curBill);return;}
+ else if(d.edit){startEdit();}
  else if(d.hf){histFilter=d.hf;}
  else if(d.hp){histPeriod=d.hp;}
  else if(d.pay){const v=+$('#payamt').value;if(v>0){const p={id:newId(),customer:curCust,amount:v,date:new Date().toISOString()};db.payments.push(p);persistPay(p);}else{payErr='Rakam daalein (₹ mein).';}}
