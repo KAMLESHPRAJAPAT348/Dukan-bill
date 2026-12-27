@@ -22,7 +22,7 @@ main{padding:16px;display:flex;flex-direction:column;gap:12px;max-width:520px;ma
 .row>*{flex:1}
 button,a.btn{font:inherit;cursor:pointer;border-radius:12px;border:1px solid #CBD5E1;background:#fff;color:#0F172A;min-height:52px;padding:0 14px;font-size:16px;display:flex;align-items:center;justify-content:center;text-decoration:none}
 .primary{background:#2563EB;color:#fff;border-color:#2563EB;font-weight:700}
-.wa{background:#16A34A;color:#fff;border-color:#16A34A;font-weight:700}
+a.btn.wa{background:#16A34A;color:#fff;border-color:#16A34A;font-weight:900}
 .ghost{min-height:40px;width:40px;padding:0;border:none;background:none;font-size:22px}
 input{font:inherit;height:46px;border:1px solid #CBD5E1;border-radius:8px;padding:0 10px;font-size:16px;width:100%;background:#fff;min-width:0}
 .chips{display:flex;gap:8px}
@@ -163,7 +163,7 @@ function share(){
  <div class="big">${rs(b.total)}</div><div>${tagOf(b,udhaarState())}</div></div>
  <a class="btn wa" href="${url}" target="_blank" rel="noopener">WhatsApp par bhejo</a>
  <button class="primary" data-go="new">Naya Bill banayein</button>
- <button data-delbill="1" style="border-color:#DC2626;color:#DC2626">Bill delete karein</button>${delOk?`<div style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10"><div class="card col" style="max-width:360px;width:100%"><b style="font-size:18px">Bill delete karein?</b><div class="muted">Bill #${b.no} hamesha ke liye delete ho jayega.</div><button data-delno="1">Nahi</button><button data-delbill="1" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:700">Haan, delete karein</button></div></div>`:''}`;
+ <button data-delbill="1" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:900">DELETE</button>${delOk?`<div style="position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10"><div class="card col" style="max-width:360px;width:100%"><b style="font-size:18px">Bill delete karein?</b><div class="muted">Bill #${b.no} hamesha ke liye delete ho jayega.</div><button data-delno="1">Nahi</button><button data-delbill="1" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:700">Haan, delete karein</button></div></div>`:''}`;
 }
 
 function profileView(){
