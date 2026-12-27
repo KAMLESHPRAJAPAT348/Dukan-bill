@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dukaan Bill</title>
+<meta name="claude:search" content="Simple billing app for small shops in India: make bills, share on WhatsApp, track udhaar and customer payments. Works on a phone.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#F8FAFC;color:#0F172A;min-height:100vh}
+header{position:sticky;top:env(safe-area-inset-top,0px);background:#fff;border-bottom:1px solid #E2E8F0;padding:14px 16px;display:flex;align-items:center;gap:12px;z-index:5}
+h1{font-size:19px;margin:0;flex:1}
+#st{padding:8px 16px;font-size:13px;color:#92400E;background:#FFFBEB;text-align:center}
+#st:empty{display:none}
+main{padding:16px;display:flex;flex-direction:column;gap:12px;max-width:520px;margin:0 auto}
+.card{background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:14px}
+.col{display:flex;flex-direction:column;gap:8px}
+.big{font-size:32px;font-weight:700}
+.muted{color:#64748B;font-size:13px}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+button,a.btn{font:inherit;cursor:pointer;border-radius:12px;border:1px solid #CBD5E1;background:#fff;color:#0F172A;min-height:52px;padding:0 14px;font-size:16px;display:flex;align-items:center;justify-content:center;text-decoration:none}
+.primary{background:#2563EB;color:#fff;border-color:#2563EB;font-weight:700}
+.wa{background:#16A34A;color:#fff;border-color:#16A34A;font-weight:700}
+.ghost{min-height:40px;width:40px;padding:0;border:none;background:none;font-size:22px}
+input{font:inherit;height:46px;border:1px solid #CBD5E1;border-radius:8px;padding:0 10px;font-size:16px;width:100%;background:#fff;min-width:0}
+.chips{display:flex;gap:8px}
+.chip{flex:1;min-height:44px;border-radius:999px;font-size:14px}
+.chip.on{background:#15803D;color:#fff;border-color:#15803D}
+.tag{font-size:12px;padding:2px 8px;border-radius:999px;background:#DCFCE7;color:#166534;white-space:nowrap}
+.tag.u{background:#FEF3C7;color:#92400E}
+.list>div{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid #E2E8F0;gap:12px}
+.list>div:last-child{border-bottom:none}
+.item{display:grid;grid-template-columns:2fr 0.8fr 1fr 32px;gap:6px;align-items:center}
+.item input{height:42px;padding:0 8px}
+.del{min-height:40px;width:32px;padding:0;border:none;background:none;color:#DC2626;font-size:20px}
+.err{color:#DC2626;font-size:14px}
+</style>
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#2563EB">
+</head>
+<body>
+<header id="top"></header>
+<div id="st"></div>
+<main id="app"></main>
+<script>
+const KEY='dukaan-bill-v1';
+let db={bills:[],payments:[],nextNo:1001,shop:'',lastRem:{},phones:{},profile:{}};
+let ns=null,payErr='',custAll=false;
+let view='home',draft=null,curBill=null,curCust=null,histQ='',histFilter='all',histPeriod='all';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rs=n=>'₹ '+Math.round(n).toLocaleString('en-IN');
+const fmtT=d=>new Date(d).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
+const sameDay=d=>new Date(d).toDateString()===new Date().toDateString();
+const blankItem=()=>({name:'',qty:1,rate:0});
+const newDraft=()=>({customer:'',phone:'',items:[blankItem()],discount:0,mode:'paid',err:''});
+draft=newDraft();
+const calc=(items,disc)=>Math.max(0,items.reduce((a,i)=>a+(+i.qty||0)*(+i.rate||0),0)-(+disc||0));
+const newId=()=>'p'+Date.now()+Math.random().toString(36).slice(2,8);
+const paidTotal=n=>db.payments.filter(p=>p.customer===n).reduce((a,p)=>a+p.amount,0);
+const balance=n=>db.bills.filter(b=>b.customer===n&&b.mode==='udhaar').reduce((a,b)=>a+b.total,0)-paidTotal(n);
+const balText=n=>{const v=balance(n);return v<0?'Advance '+rs(-v):rs(v);};
+const allCustNames=()=>[...new Set([...db.bills.slice().reverse().map(b=>b.customer),...Object.keys(db.phones||{})].filter(Boolean))];
+function knownPhone(n){if(!n)return '';if(db.phones&&db.phones[n])return db.phones[n];const b=db.bills.filter(x=>x.customer===n&&x.phone).slice(-1)[0];return b?b.phone:'';}
+
+/* Har udhaar bill ki status: customer ke payments pehle purane bill se katte hain */
+function udhaarState(){
+ const S={};
+ [...new Set(db.bills.filter(b=>b.mode==='udhaar').map(b=>b.customer))].forEach(c=>{
+  let pay=c?paidTotal(c):0;
+  db.bills.filter(b=>b.mode==='udhaar'&&b.customer===c).sort((x,y)=>x.no-y.no).forEach(b=>{const u=Math.min(pay,b.total);pay-=u;S[b.no]={paid:u,due:b.total-u};});
+ });
+ return S;
+}
+function tagOf(b,S){
+ if(b.mode!=='udhaar')return '<span class="tag">PAID</span>';
+ const s=S[b.no]||{paid:0,due:b.total};
+ if(s.due<=0)return '<span class="tag">UDHAAR CHUKTA</span>';
+ return `<span class="tag u">${s.paid>0?'BAAKI '+rs(s.due):'UDHAAR'}</span>`;
+}
+
+/* Storage: phone cache + Claude cloud (db) */
+function localSave(){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}}
+function localLoad(){try{const s=localStorage.getItem(KEY);if(s)db=Object.assign(db,JSON.parse(s));}catch(e){}db.payments.forEach(p=>{if(!p.id)p.id=newId();});}
+function remote(fn){if(!ns)return;try{Promise.resolve(fn()).catch(()=>{$('#st').textContent='Cloud par save nahi hua. Internet aur sign in check kijiye.';});}catch(e){}}
+function saveMeta(){localSave();remote(()=>ns.doc('meta/state').set({nextNo:db.nextNo,shop:db.shop,lastRem:db.lastRem,phones:db.phones||{},profile:db.profile||{}}));}
+function persistBill(b){localSave();remote(()=>ns.doc('bills/'+b.no).set(b));saveMeta();}
+function persistPay(p){localSave();remote(()=>ns.doc('payments/'+p.id).set(p));}
+async function loadCloud(){
+ const bs=await ns.collection('bills').get();
+ if(bs.metadata&&bs.metadata.fromCache)return;
+ const ps=await ns.collection('payments').get();
+ const ms=await ns.doc('meta/state').get();
+ const m=ms.exists?ms.data():{};
+ const bm=new Map(bs.docs.map(d=>[d.data().no,d.data()]));
+ db.bills.forEach(b=>{
+  if(bm.has(b.no)&&bm.get(b.no).date===b.date)return;
+  if(bm.has(b.no)){const mx=Math.max(db.nextNo,m.nextNo||0,...[...bm.keys()],...db.bills.map(x=>x.no));b.no=mx+1;db.nextNo=b.no+1;}
+  bm.set(b.no,b);remote(()=>ns.doc('bills/'+b.no).set(b));
+ });
+ const pm=new Map(ps.docs.map(d=>[d.data().id,d.data()]));
+ db.payments.forEach(p=>{if(!pm.has(p.id)){pm.set(p.id,p);remote(()=>ns.doc('payments/'+p.id).set(p));}});
+ db.bills=[...bm.values()].sort((a,b)=>a.no-b.no);
+ db.payments=[...pm.values()];
+ db.shop=m.shop||db.shop||'';
+ db.lastRem=Object.assign({},db.lastRem,m.lastRem||{});
+ db.phones=Object.assign({},db.phones||{},m.phones||{});
+ db.profile=Object.assign({},db.profile||{},m.profile||{});
+ db.nextNo=Math.max(db.nextNo,m.nextNo||0,...db.bills.map(b=>b.no+1));
+ localSave();
+ saveMeta();
+}
+
+function header(title,back){$('#top').innerHTML=(back?`<button class="ghost" data-go="${back}" aria-label="Peeche">←</button>`:'')+`<h1>${esc(title)}</h1>`;}
+
+function home(){
+ header('Dukaan Bill');$('#top').insertAdjacentHTML('beforeend','<button data-go="profile" aria-label="Dukaan ki jaankari" style="min-height:44px;width:44px;padding:0;border:1px solid #CBD5E1;border-radius:50%;background:#fff;color:#0F172A;display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/></svg></button>');
+ const S=udhaarState();
+ const t=db.bills.filter(b=>sameDay(b.date));
+ const all=t.reduce((a,b)=>a+b.total,0), ud=t.filter(b=>b.mode==='udhaar').reduce((a,b)=>a+b.total,0);
+ const back=db.payments.filter(p=>sameDay(p.date)).reduce((a,p)=>a+p.amount,0);
+ const recent=db.bills.slice(-8).reverse();
+ $('#app').innerHTML=`
+ <div class="card"><div class="muted">Aaj ka total bill</div><div class="big">${rs(all)}</div>
+ <div class="row" style="margin-top:8px;flex-wrap:wrap;justify-content:flex-start"><span class="tag">Paid: ${rs(all-ud)}</span><span class="tag u">Udhaar: ${rs(ud)}</span><span class="tag">Udhaar wapas mila: ${rs(back)}</span></div></div>
+ <button class="primary" data-go="new">+ Naya Bill</button>
+ <button data-go="customers">Customers / Udhaar</button>
+ <button data-go="history">Bills &amp; History</button>
+ 
+ <div class="card"><b>Recent Bills</b><div class="list" style="margin-top:6px">${recent.length?recent.map(b=>`<div data-bill="${b.no}" style="cursor:pointer"><div><b>${esc(b.customer||'Walk-in')}</b><div class="muted">#${b.no} · ${fmtT(b.date)}</div></div><div style="text-align:right"><b>${rs(b.total)}</b><div>${tagOf(b,S)}</div></div></div>`).join(''):'<div class="muted">Abhi koi bill nahi.</div>'}</div></div>`;
+}
+
+function newBill(){
+ header('Naya Bill','home');
+ const d=draft, names=allCustNames();
+ $('#app').innerHTML=`
+ <div class="card col"><div class="row" style="justify-content:space-between"><b>Customer chuniye (ya naam likhein)</b>${!custAll&&names.length>12?'<button data-more="1" aria-label="Sab customers" style="flex:0 0 auto;min-height:36px;width:44px;padding:0;border:none;background:none;font-size:28px;font-weight:900;line-height:1">⋯</button>':''}</div>
+  <div class="chips" style="flex-wrap:wrap;gap:8px">${names.slice(0,custAll?100000:12).map(n=>`<button class="chip ${d.customer===n?'on':''}" data-pick="${esc(n)}" style="flex:0 0 auto;padding:0 14px">${esc(n)}</button>`).join('')}<button class="chip ${!d.customer?'on':''}" data-pick="" style="flex:0 0 auto;padding:0 14px">Walk-in</button></div></div>
+ <div class="card col"><b>Customer (optional)</b>
+  <div class="row"><input list="cl" data-k="customer" placeholder="Customer naam" value="${esc(d.customer)}"><datalist id="cl">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist><input id="ph" data-k="phone" inputmode="tel" placeholder="Phone" value="${esc(d.phone)}"></div></div>
+ <div class="card col"><b>Items / Saamaan</b>
+  ${d.items.map((it,i)=>`<div class="item"><input data-i="${i}" data-f="name" placeholder="Item naam" value="${esc(it.name)}"><input data-i="${i}" data-f="qty" type="number" min="0" value="${it.qty}"><input data-i="${i}" data-f="rate" type="number" min="0" placeholder="Rate" value="${it.rate}"><button class="del" data-del="${i}" aria-label="Hatao">×</button></div>`).join('')}
+  <button data-add="1" style="border-style:dashed;color:#2563EB;background:#EFF6FF">+ Item jodein</button></div>
+ <div class="card col">
+  <div class="row"><span>Discount</span><input data-k="discount" type="number" min="0" placeholder="₹ 0" style="flex:0 0 120px;text-align:right" value="${d.discount||''}"></div>
+  <div class="row" style="justify-content:space-between;font-size:20px;font-weight:700"><span>Grand Total</span><span id="gt" style="text-align:right">${rs(calc(d.items,d.discount))}</span></div></div>
+ <div class="chips">${[['paid','Cash / Paid'],['udhaar','Udhaar'],['upi','UPI / Online']].map(([k,l])=>`<button class="chip ${d.mode===k?'on':''}" data-mode="${k}">${l}</button>`).join('')}</div>
+ ${d.err?`<div class="err">${esc(d.err)}</div>`:''}
+ <button class="primary" data-save="1">Save &amp; Share</button>`;
+}
+
+function share(){
+ const b=curBill; if(!b){view='home';return render();}
+ header('Bill save ho gaya','home');
+ const lines=b.items.map(i=>`${i.name} x${i.qty} = ${rs(i.qty*i.rate)}`).join('\n');
+ const sp=db.profile||{};const text=`${sp.name||'Dukaan Bill'}${sp.phone?' ('+sp.phone+')':''}${sp.address?'\n'+sp.address:''}${sp.gstin?'\nGSTIN: '+sp.gstin:''}\n\nBill #${b.no}\n${lines}${b.discount?`\nDiscount: ${rs(b.discount)}`:''}\nTotal: ${rs(b.total)}\n${b.mode==='udhaar'?'Udhaar baaki hai':'Payment mil gaya'}${b.mode==='udhaar'&&sp.upi?'\nUPI: '+sp.upi:''}\nDhanyavaad!`;
+ let ph=(b.phone||'').replace(/\D/g,''); if(ph.length===10)ph='91'+ph;
+ const url='https://wa.me/'+ph+'?text='+encodeURIComponent(text);
+ $('#app').innerHTML=`
+ <div class="card col"><div style="font-weight:700">${esc(b.customer||'Walk-in')}</div><div class="muted">#${b.no} · Items: ${b.items.length}</div>
+ <div class="big">${rs(b.total)}</div><div>${tagOf(b,udhaarState())}</div></div>
+ <a class="btn wa" href="${url}" target="_blank" rel="noopener">WhatsApp par bhejo</a>
+ <button class="primary" data-go="new">Naya Bill banayein</button>`;
+}
+
+function profileView(){
+ header('Dukaan ki jaankari','home');
+ const p=db.profile||{};
+ const f=(k,l,ph)=>`<div class="col"><b style="font-size:14px">${l}</b><input data-pf="${k}" placeholder="${ph}" value="${esc(p[k]||'')}"></div>`;
+ $('#app').innerHTML=`<div class="card col">${f('name','Dukaan ka naam','Jaise: Sharma Kirana Store')}${f('owner','Malik ka naam','Aapka naam')}${f('phone','Dukaan ka phone','10 ank ka number')}${f('address','Pata','Dukaan ka address')}${f('gstin','GSTIN (agar hai)','Khaali chhod sakte hain')}${f('upi','UPI ID (payment ke liye)','jaise naam@upi')}</div><div class="muted">Ye jaankari bill ke WhatsApp message aur reminder mein jayegi. Har badlav apne aap save ho jaata hai.</div>`;
+}
+
+function customers(){
+ header('Customers / Udhaar','home');
+ const names=allCustNames().filter(n=>db.bills.some(b=>b.customer===n));
+ const due=names.reduce((a,n)=>a+Math.max(0,balance(n)),0);
+ $('#app').innerHTML=`
+ 
+ <div class="card" style="background:#FFFBEB;border-color:#FDE68A"><div class="muted">Total baaki udhaar</div><div class="big" style="color:#92400E">${rs(due)}</div></div>
+ <div class="card list">${names.length?names.map(n=>`<div data-cust="${esc(n)}" style="cursor:pointer"><b>${esc(n)}</b><b style="color:${balance(n)>0?'#92400E':'#15803D'}">${balText(n)}</b></div>`).join(''):'<div class="muted">Abhi koi customer nahi. Bill banate waqt customer ka naam daalein.</div>'}</div>`;
+}
+
+function remCard(n){
+ const bal=balance(n);
+ if(bal<=0)return '';
+ const digits=knownPhone(n).replace(/\D/g,'');
+ const last=(db.lastRem||{})[n];
+ const msg=`Namaste ${n} ji, aapka ${rs(bal)} udhaar baaki hai. Kripya jaldi bhugtan kar dijiye. Dhanyavaad.${db.shop?`\n(${db.shop})`:''}${db.profile&&db.profile.upi?`\nUPI: ${db.profile.upi}`:''}`;
+ const to=digits.length===10?'91'+digits:digits;
+ return `<div class="card col"><b>Reminder</b>
+ ${digits?`<a class="btn wa" data-rem="1" href="https://wa.me/${to}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp reminder bhejein</a>`:'<div class="muted">Customer ka phone number nahi hai. Neeche phone number save kijiye.</div>'}
+ ${last?`<div class="muted">Aakhri reminder: ${last}</div>`:''}
+ </div>`;
+}
+
+function custView(){
+ const n=curCust; header(n,'customers');
+ const bal=balance(n), S=udhaarState(), pe=payErr; payErr='';
+ const rows=[...db.bills.filter(b=>b.customer===n&&b.mode==='udhaar').map(b=>({t:'Bill #'+b.no,d:b.date,a:b.total,u:true,tag:tagOf(b,S)})),...db.payments.filter(p=>p.customer===n).map(p=>({t:'Payment',d:p.date,a:p.amount,u:false,tag:''}))].sort((x,y)=>y.d.localeCompare(x.d));
+ $('#app').innerHTML=`
+ <div class="card"><div class="muted">${bal<0?'Advance (jama)':'Baaki udhaar'}</div><div class="big" style="color:${bal>0?'#92400E':'#15803D'}">${rs(Math.abs(bal))}</div></div>
+ <div class="card col"><b>Payment liya</b><div class="row"><input id="payamt" type="number" min="0" placeholder="Rakam daalein"></div>
+ ${pe?`<div class="err">${esc(pe)}</div>`:''}
+ <button class="primary" data-pay="1">Payment Liya</button></div>
+ <div class="card col"><b>Phone number</b><div class="row"><input id="cphone" inputmode="tel" placeholder="Phone" value="${esc(knownPhone(n))}"><button data-savephone="1" style="flex:0 0 110px">Save</button></div></div>
+ ${remCard(n)}
+ <div class="card list"><b>Lenden</b>${rows.map(r=>`<div><div>${esc(r.t)}<div class="muted">${new Date(r.d).toLocaleDateString('en-IN')}</div></div><div style="text-align:right"><b style="color:${r.u?'#92400E':'#15803D'}">${r.u?'+':'-'} ${rs(r.a)}</b>${r.tag?`<div>${r.tag}</div>`:''}</div></div>`).join('')||'<div class="muted">Koi udhaar ya payment nahi.</div>'}</div>`;
+}
+
+function history(){
+ header('Bills & History','home');
+ $('#app').innerHTML=`
+ <input id="hq" placeholder="ग्राहक का नाम या बिल नंबर से खोजें" value="${esc(histQ)}">
+ <div class="chips">${[['all','सब'],['paid','नकद'],['upi','UPI'],['udhaar','उधार']].map(([k,l])=>`<button class="chip ${histFilter===k?'on':''}" data-hf="${k}">${l}</button>`).join('')}</div>
+ <div class="chips">${[['today','आज'],['all','पूरा']].map(([k,l])=>`<button class="chip ${histPeriod===k?'on':''}" data-hp="${k}">${l}</button>`).join('')}</div>
+ <div id="hl" style="display:flex;flex-direction:column;gap:12px"></div>`;
+ histList();
+}
+
+function histList(){
+ const q=histQ.trim().toLowerCase(), S=udhaarState();
+ const base=db.bills.filter(b=>(histPeriod==='all'||sameDay(b.date))&&(!q||(b.customer||'').toLowerCase().includes(q)||String(b.no).includes(q)));
+ const pick=m=>base.filter(b=>m==='all'||b.mode===m);
+ const row=(label,m,color)=>{const l=pick(m);return `<div><div><b>${label}</b><div class="muted">${l.length} bills</div></div><b${color?` style="color:${color}"`:''}>${rs(l.reduce((a,b)=>a+b.total,0))}</b></div>`;};
+ const wap=db.payments.filter(p=>histPeriod==='all'||sameDay(p.date)).reduce((a,p)=>a+p.amount,0);
+ const list=pick(histFilter).slice().reverse();
+ $('#hl').innerHTML=`<div class="card list"><b>Hisaab (${histPeriod==='today'?'aaj':'poora'})</b>${row('Cash','paid')}${row('UPI','upi')}${row('Udhaar bills','udhaar','#92400E')}<div><div><b>Udhaar wapas mila</b></div><b style="color:#15803D">${rs(wap)}</b></div>${row('Total bills','all')}</div>
+ <div class="card list">${list.length?list.map(b=>`<div data-bill="${b.no}" style="cursor:pointer"><div><b>${esc(b.customer||'Walk-in')}</b><div class="muted">#${b.no} · ${new Date(b.date).toLocaleDateString('en-IN')} ${fmtT(b.date)}</div></div><div style="text-align:right"><b>${rs(b.total)}</b><div>${tagOf(b,S)}</div></div></div>`).join(''):'<div class="muted">Koi bill nahi mila.</div>'}</div>`;
+}
+
+function saveBill(){
+ const items=draft.items.filter(i=>i.name.trim()&&(+i.rate>0)&&(+i.qty>0)).map(i=>({name:i.name.trim(),qty:+i.qty,rate:+i.rate}));
+ if(!items.length){draft.err='Kam se kam ek item ka naam, rate aur qty daalein.';return render();}
+ const cust=draft.customer.trim();
+ const bill={no:db.nextNo++,date:new Date().toISOString(),customer:cust,phone:draft.phone.trim()||knownPhone(cust),items,discount:+draft.discount||0,total:calc(items,draft.discount),mode:draft.mode};
+ db.bills.push(bill);
+ if(cust&&bill.phone){db.phones=db.phones||{};db.phones[cust]=bill.phone;}
+ persistBill(bill); curBill=bill; draft=newDraft(); view='share'; render();
+}
+
+function render(){
+ if(view==='home')home();
+ else if(view==='new')newBill();
+ else if(view==='share')share();
+ else if(view==='customers')customers();
+ else if(view==='cust')custView();
+ else if(view==='history')history();
+ else if(view==='profile')profileView();
+ window.scrollTo(0,0);
+}
+
+document.addEventListener('input',e=>{
+ const t=e.target;
+ if(t.dataset.pf){db.profile=db.profile||{};db.profile[t.dataset.pf]=t.value;if(t.dataset.pf==='name')db.shop=t.value;localSave();return;}
+ if(view==='history'&&t.id==='hq'){histQ=t.value;return histList();}
+ if(view!=='new')return;
+ draft.err='';
+ if(t.dataset.i!==undefined){draft.items[+t.dataset.i][t.dataset.f]=t.type==='number'?+t.value:t.value;}
+ else if(t.dataset.k){draft[t.dataset.k]=t.type==='number'?+t.value:t.value;if(t.dataset.k==='customer'){const p=knownPhone(draft.customer.trim());if(p){draft.phone=p;const pi=$('#ph');if(pi)pi.value=p;}}}
+ const gt=$('#gt'); if(gt)gt.textContent=rs(calc(draft.items,draft.discount));
+});
+
+document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.pf)saveMeta();});
+
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-go],[data-bill],[data-cust],[data-add],[data-del],[data-mode],[data-save],[data-pay],[data-hf],[data-hp],[data-rem],[data-savephone],[data-pick],[data-more]');
+ if(!el)return;
+ const d=el.dataset;
+ if(d.savephone){const v=(($('#cphone')||{}).value||'').trim();db.phones=db.phones||{};if(v)db.phones[curCust]=v;saveMeta();}
+ if(d.rem){db.lastRem=db.lastRem||{};db.lastRem[curCust]=new Date().toLocaleDateString('en-IN');saveMeta();return;}
+ if(d.go){if(d.go==='new')draft=newDraft();view=d.go;}
+ else if(d.bill){curBill=db.bills.find(b=>String(b.no)===d.bill);view='share';}
+ else if(d.cust){curCust=d.cust;view='cust';}
+ else if(d.add){draft.items.push(blankItem());}
+ else if(d.del){draft.items.splice(+d.del,1);if(!draft.items.length)draft.items.push(blankItem());}
+ else if(d.mode){draft.mode=d.mode;}
+ else if(d.save){return saveBill();}
+ else if(d.more){custAll=true;}
+ else if(d.pick!==undefined){draft.customer=d.pick;draft.phone=knownPhone(d.pick)||'';}
+ else if(d.hf){histFilter=d.hf;}
+ else if(d.hp){histPeriod=d.hp;}
+ else if(d.pay){const v=+$('#payamt').value;if(v>0){const p={id:newId(),customer:curCust,amount:v,date:new Date().toISOString()};db.payments.push(p);persistPay(p);}else{payErr='Rakam daalein (₹ mein).';}}
+ render();
+});
+
+localLoad();
+render();
+(async()=>{
+ try{ns=await window.claude.use('db');}catch(e){ns=null;}
+ if(!ns){$('#st').textContent='Cloud save abhi nahi chal raha. Claude mein sign in karein. Data is phone mein save ho raha hai.';return;}
+ try{await loadCloud();$('#st').textContent='';}
+ catch(e){$('#st').textContent='Cloud se data nahi aaya. Phone wala data dikh raha hai.';}
+ render();
+})();
+</script>
+<script>
+if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{});}
+</script>
+</body>
+</html>
